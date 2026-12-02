@@ -327,6 +327,10 @@ void testLogicAndProTools()
 
     const auto found = findAudioPathsInBinary (data);
     check (found.size() == 3, "three paths found in the project data");
+    const std::string windows = "xx C:\\Samples\\Kick 1.wav\x01" "file:///D:/Loops/Pad%20One.aif\x01" "ab:no.wav";
+    const auto drives = findAudioPathsInBinary (std::vector<uint8_t> (windows.begin(), windows.end()));
+    check (drives.size() == 2 && drives[0] == "C:\\Samples\\Kick 1.wav" && drives[1] == "D:/Loops/Pad One.aif",
+           "Windows drive paths are found too");
     const auto scan = scanProject (pkg);
     check (scan.ok() && scan.kind == ProjectKind::logic, "the package is a Logic project");
     check (scan.references.size() == 3, "the copied audio, plus the two paths that exist");

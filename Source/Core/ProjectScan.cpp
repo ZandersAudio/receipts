@@ -179,6 +179,12 @@ std::string urlDecode (const std::string& s)
     return out;
 }
 
+bool startsWithDrive (const std::string& s, size_t at)
+{
+    return at + 2 < s.size() && std::isalpha ((unsigned char) s[at]) && s[at + 1] == ':' && (s[at + 2] == '\\' || s[at + 2] == '/')
+           && (at == 0 || ! std::isalnum ((unsigned char) s[at - 1]));
+}
+
 void collectPathsFromString (const std::string& run, std::vector<std::string>& out)
 {
     auto lower = toLower (run);
@@ -207,21 +213,29 @@ void collectPathsFromString (const std::string& run, std::vector<std::string>& o
         }
         auto start = run.rfind ("file://", bestAt);
         std::string candidate;
-        if (start != std::string::npos)
+        if (start != std::string::npos && start >= searchFrom)
         {
             candidate = urlDecode (run.substr (start + 7, end - start - 7));
+            if (candidate.size() > 3 && candidate.front() == '/' && startsWithDrive (candidate, 1))
+                candidate.erase (0, 1);
         }
         else
         {
-            start = run.find ('/', searchFrom);
-            if (start == std::string::npos || start > bestAt)
+            start = std::string::npos;
+            for (size_t i = searchFrom; i < bestAt; ++i)
+                if (run[i] == '/' || startsWithDrive (run, i))
+                {
+                    start = i;
+                    break;
+                }
+            if (start == std::string::npos)
             {
                 searchFrom = end;
                 continue;
             }
             candidate = run.substr (start, end - start);
         }
-        if (! candidate.empty() && candidate.front() == '/')
+        if (! candidate.empty() && (candidate.front() == '/' || startsWithDrive (candidate, 0)))
             out.push_back (candidate);
         searchFrom = end;
     }
