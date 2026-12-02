@@ -266,11 +266,14 @@ the computer has them, falling back to the platform's faces otherwise.
 
 ## CI
 
-GitHub Actions builds on Linux/macOS/Windows, runs the tests, and validates the VST3
-with [`pluginval`](https://github.com/Tracktion/pluginval) at strictness level 5.
+When something is pushed or merged into `dev` or `main`, GitHub Actions builds on
+Linux/macOS/Windows, runs the tests, and validates the VST3 with
+[`pluginval`](https://github.com/Tracktion/pluginval) at strictness level 5. This build
+doesn't run on pull requests; start it by hand from the Actions tab to check a branch
+before merging.
 The macOS and Windows jobs also upload the unsigned AAX as its own artifact
-(`Receipts-AAX-macOS` / `Receipts-AAX-Windows`). The other workflows run the
-RealtimeSanitizer gate, the benchmark (published to
+(`Receipts-AAX-macOS` / `Receipts-AAX-Windows`). The other workflows run on
+pull requests too: the RealtimeSanitizer gate, the benchmark (published to
 [the performance dashboard](https://zandersaudio.github.io/receipts/)) and SonarCloud
 with coverage.
 

@@ -4,8 +4,6 @@ on:
   push:
     branches: [dev, main]
     paths-ignore: ['**.md']
-  pull_request:
-    paths-ignore: ['**.md']
   workflow_dispatch:
 
 concurrency:
@@ -52,7 +50,6 @@ jobs:
         with:
           key: build-${{ matrix.os }}
           max-size: 500M
-          save: ${{ github.event_name != 'pull_request' }}
 
       - name: Cache dependencies (FetchContent)
         uses: actions/cache@v4
