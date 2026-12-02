@@ -18,3 +18,6 @@ coverage.xml
 
 # Vendored JUCE (if pulled locally outside FetchContent)
 JUCE/
+
+bench_result.json
+__pycache__/
