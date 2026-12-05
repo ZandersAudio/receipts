@@ -85,17 +85,20 @@ int main (int argc, char** argv)
     });
     const double hashNs = analysis.results().back().median (ankerl::nanobench::Result::Measure::elapsed) * 1.0e9;
 
+    // The audio load is processBlock divided by the block's length, so it isn't published as a
+    // series of its own: the pass-through costs about 0.0004% of a block, which rounds to 0 and
+    // makes any later reading look infinitely worse to the regression check. processBlock
+    // tracks the same cost in full precision; the load is still printed below.
     juce::String json;
     json << "[\n"
          << "  { \"name\": \"processBlock\", \"unit\": \"ns/block\", \"value\": " << juce::String (blockNs, 3) << " },\n"
-         << "  { \"name\": \"Audio load @48k/512\", \"unit\": \"%\", \"value\": " << juce::String (loadPct, 3) << " },\n"
          << "  { \"name\": \"Fingerprint one loop\", \"unit\": \"us\", \"value\": " << juce::String (fingerprintNs / 1000.0, 3) << " },\n"
          << "  { \"name\": \"Compare two fingerprints\", \"unit\": \"ns\", \"value\": " << juce::String (compareNs, 3) << " },\n"
          << "  { \"name\": \"Hash one loop\", \"unit\": \"us\", \"value\": " << juce::String (hashNs / 1000.0, 3) << " }\n"
          << "]\n";
     const juce::String out = argc > 1 ? juce::String (argv[1]) : juce::String ("bench_result.json");
     juce::File::getCurrentWorkingDirectory().getChildFile (out).replaceWithText (json);
-    std::printf ("processBlock=%.0f ns (%.3f%% load), fingerprint=%.0f us, compare=%.0f ns, hash=%.0f us\n", blockNs, loadPct,
+    std::printf ("processBlock=%.0f ns (%.5f%% load), fingerprint=%.0f us, compare=%.0f ns, hash=%.0f us\n", blockNs, loadPct,
                  fingerprintNs / 1000.0, compareNs, hashNs / 1000.0);
     database.deleteFile();
     return 0;
