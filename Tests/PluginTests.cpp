@@ -4,6 +4,7 @@
 #include "PluginEditor.h"
 #include "PluginProcessor.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
@@ -383,6 +384,129 @@ void testEditor (ReceiptsAudioProcessor& p)
     base.reset();
     pumpMessages (20);
 }
+
+void writeTone (const juce::File& file, double hz)
+{
+    file.getParentDirectory().createDirectory();
+    juce::AudioBuffer<float> buffer (1, 22050);
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+        buffer.setSample (0, i, 0.4f * (float) std::sin (juce::MathConstants<double>::twoPi * hz * i / 44100.0));
+    file.deleteFile();
+    auto out = file.createOutputStream();
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer (out != nullptr ? wav.createWriterFor (out.get(), 44100.0, 1, 16, {}, 0) : nullptr);
+    if (writer != nullptr)
+    {
+        out.release(); // the writer owns the stream now
+        writer->writeFromAudioSampleBuffer (buffer, 0, buffer.getNumSamples());
+    }
+}
+
+void testInstrument (ReceiptsAudioProcessor& p)
+{
+    std::printf ("Instruments\n");
+    const auto song = juce::File::createTempFile ("receipts-instrument");
+    const auto piano = song.getChildFile ("Grand Piano");
+    writeTone (piano.getChildFile ("Grand Piano C1.wav"), 32.7);
+    writeTone (piano.getChildFile ("Grand Piano E1 v1.wav"), 41.2);
+    writeTone (piano.getChildFile ("Grand Piano E1 v2.wav"), 41.3);
+    writeTone (piano.getChildFile ("Grand Piano G1.wav"), 49.0);
+    writeTone (song.getChildFile ("Kick 01.wav"), 60.0);
+
+    std::unique_ptr<juce::AudioProcessorEditor> base (p.createEditorIfNeeded());
+    auto* editor = dynamic_cast<ReceiptsAudioProcessorEditor*> (base.get());
+    if (editor == nullptr)
+    {
+        check (false, "the editor opens");
+        return;
+    }
+    p.getSession().setProject (song);
+    check (pumpUntil ([&] { return idle (p) && p.getSession().getSheet().rows.size() == 5; }), "the song's five files are on the sheet");
+    pumpMessages (20);
+
+    const auto& lines = editor->getSheetLines();
+    check (editor->getSheetList().getNumRows() == 2 && lines.size() == 2, "the piano's four files are one line");
+    const int pianoLine = ! lines.empty() && lines[0].instrument ? 0 : 1;
+    if (lines.size() != 2 || ! lines[(size_t) pianoLine].instrument)
+    {
+        check (false, "the piano is an instrument line");
+        song.deleteRecursively();
+        return;
+    }
+    const auto line = lines[(size_t) pianoLine];
+    check (line.name == "Grand Piano" && line.items.size() == 4 && line.notes == 3
+               && line.range == juce::String (juce::CharPointer_UTF8 ("C1\xe2\x80\x93G1")),
+           "named after the instrument, with its notes and range");
+    check (editor->getSheetList().getRow (pianoLine).disclosure == Receipts::ListWindow::Disclosure::closed
+               && editor->getSheetList().getRow (pianoLine).badge == line.range,
+           "closed, with its range on the line");
+    save (render (*editor), "instrument closed");
+
+    editor->toggleInstrument (line.key);
+    check (editor->getSheetList().getNumRows() == 6, "opening it lists its files under it");
+    check (editor->getSheetList().getRow (pianoLine + 1).indented
+               && editor->getSheetList().getRow (pianoLine + 1).cells[0] == "Grand Piano C1.wav",
+           "indented, lowest note first");
+    save (render (*editor), "instrument open");
+    editor->toggleInstrument (line.key);
+    check (editor->getSheetList().getNumRows() == 2, "and closing it folds them away");
+
+    editor->openRow (pianoLine);
+    auto* detail = editor->getDetailPanel();
+    check (detail != nullptr, "clicking the instrument opens its details");
+    if (detail != nullptr)
+    {
+        save (render (*editor), "instrument details");
+        if (auto* key = detail->statusKey (receipts::Status::royaltyFree))
+            key->onClick();
+        if (auto* vendor = detail->editorFor (receipts::Field::vendor))
+        {
+            vendor->setText ("Felt Keys", false);
+            detail->commitAll();
+        }
+        detail->close();
+        pumpUntil ([&] { return editor->getDetailPanel() == nullptr; });
+    }
+    const auto edited = [&]
+    {
+        int pianoFiles = 0, kick = 0;
+        for (const auto& row : p.getSession().getSheet().rows)
+        {
+            if (row.file.rfind ("Grand Piano", 0) == 0 && row.info.status == receipts::Status::royaltyFree && row.info.vendor == "Felt Keys")
+                ++pianoFiles;
+            if (row.file == "Kick 01.wav" && row.info.status == receipts::Status::unknown && row.info.vendor.empty())
+                ++kick;
+        }
+        return pianoFiles == 4 && kick == 1;
+    };
+    check (pumpUntil (edited), "one edit reaches all four piano files and nothing else");
+
+    for (const auto& row : p.getSession().getSheet().rows)
+        if (row.file == "Grand Piano G1.wav")
+            p.getSession().setField (row, receipts::Field::vendor, "Someone Else", false);
+    pumpUntil ([&] { return editor->getSheetList().getRow (pianoLine).cells[2] == "MIXED"; });
+    check (editor->getSheetList().getRow (pianoLine).cells[2] == "MIXED", "files that disagree show MIXED on the line");
+    editor->openRow (pianoLine);
+    detail = editor->getDetailPanel();
+    if (auto* vendor = detail != nullptr ? detail->editorFor (receipts::Field::vendor) : nullptr)
+        check (vendor->getText().isEmpty() && vendor->getTextToShowWhenEmpty() == "MIXED", "and in the details, without overwriting them");
+    else
+        check (false, "the instrument's details have a vendor field");
+    if (detail != nullptr)
+    {
+        detail->close();
+        pumpUntil ([&] { return editor->getDetailPanel() == nullptr; });
+    }
+    int stillMixed = 0;
+    for (const auto& row : p.getSession().getSheet().rows)
+        stillMixed += row.info.vendor == "Someone Else" ? 1 : 0;
+    check (stillMixed == 1, "closing the details leaves a mixed field alone");
+
+    p.getSession().clearProject();
+    base.reset();
+    pumpMessages (20);
+    song.deleteRecursively();
+}
 }
 
 int main()
@@ -397,6 +521,7 @@ int main()
         ReceiptsAudioProcessor p;
         testSheet (p);
         testEditor (p);
+        testInstrument (p);
         pumpUntil ([&] { return idle (p); });
     }
     pumpMessages (50);

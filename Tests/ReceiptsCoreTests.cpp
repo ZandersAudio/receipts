@@ -1,6 +1,7 @@
 #include "Core/AudioFile.h"
 #include "Core/Export.h"
 #include "Core/Fingerprint.h"
+#include "Core/Instruments.h"
 #include "Core/Library.h"
 #include "Core/ProjectScan.h"
 #include "Core/Sha256.h"
@@ -205,6 +206,51 @@ void testTextHelpers()
     check (! guessLicenceFromText ("Thanks for buying!"), "no guess without words to go on");
     check (statusFromName ("Needs Clearance") == Status::needsClearance && ! statusFromName ("maybe"), "status names");
     check (decodeXmlEntities ("A &amp; B &#233; &#x41;") == "A & B \xC3\xA9 A", "XML entities");
+}
+
+void testInstruments()
+{
+    std::printf ("Instruments:\n");
+    check (parseNoteName ("C1") && parseNoteName ("C1")->midi == 24 && parseNoteName ("C4")->midi == 60, "note names, C4 = 60");
+    check (parseNoteName ("f#3") && parseNoteName ("f#3")->text == "F#3", "sharps, any case");
+    check (parseNoteName ("Bb-1") && parseNoteName ("Bb-1")->midi == 10, "flats and negative octaves");
+    check (parseNoteName ("G\xe2\x99\xaf" "2") && parseNoteName ("G\xe2\x99\xaf" "2")->text == "G#2", "the sharp sign");
+    check (! parseNoteName ("H2") && ! parseNoteName ("C") && ! parseNoteName ("C10") && ! parseNoteName ("Cb")
+               && ! parseNoteName ("Kick") && ! parseNoteName ("01"),
+           "anything else is not a note");
+
+    const auto zone = instrumentZone ("Lib/Grand Piano/Grand Piano C#3 v2 rr1.wav");
+    check (zone && zone->instrument == "Grand Piano" && zone->note.text == "C#3", "the note, velocity and round robin leave the name");
+    const auto dashed = instrumentZone ("Lib/Keys/Rhodes_A-1_mf_127.wav");
+    check (dashed && dashed->instrument == "Rhodes" && dashed->note.text == "A-1", "underscores, a negative octave, dynamics, a velocity");
+    const auto glued = instrumentZone ("Lib/Bass/SubBassE1v3.aif");
+    check (glued && glued->instrument == "SubBass" && glued->note.text == "E1", "a note glued to the name and the layer");
+    const auto bare = instrumentZone ("Lib/Celesta/C5.wav");
+    check (bare && bare->instrument == "Celesta", "a file named only by its note takes its folder's name");
+    const auto layered = instrumentZone ("Lib/Piano/pp/Piano C1.wav");
+    check (layered && layered->instrument == "Piano"
+               && layered->key == instrumentZone ("Lib/Piano/ff/Piano D1.wav")->key,
+           "velocity-layer folders belong to the same instrument");
+    check (instrumentZone ("Lib/V8 Bass C1.wav")->instrument == "V8 Bass", "a short token before the note stays in the name");
+    check (! instrumentZone ("Lib/Acme/Kick 01.wav") && ! instrumentZone ("Lib/Acme/Snare.wav"), "names without a note are not zones");
+
+    const std::vector<fs::path> files {
+        "Lib/Acme/Kick 01.wav",       "Lib/Piano/Piano C2.wav", "Lib/Piano/Piano C1 v1.wav", "Lib/Piano/Piano C1 v2.wav",
+        "Lib/Acme/Snare 01.wav",      "Lib/Piano/Piano G1.wav", "Lib/Bass/Bass A1.wav",      "Lib/Strings/Strings C3 Sus.wav",
+        "Lib/Strings/Strings D3 Sus.wav", "Lib/Strings/Strings C3 Stacc.wav",
+    };
+    const auto entries = groupInstruments (files);
+    check (entries.size() == 6, "ten files make six lines");
+    check (! entries[0].isInstrument() && entries[0].members == std::vector<size_t> { 0 }, "a one-shot stays a single file, in place");
+    const auto& piano = entries[1];
+    check (piano.isInstrument() && piano.instrument == "Piano" && piano.members.size() == 4, "the piano is one instrument of four files");
+    check (piano.members == std::vector<size_t> { 2, 3, 5, 1 }, "its files are sorted by note");
+    check (piano.noteCount == 3 && piano.range() == "C1\xe2\x80\x93" "C2", "with its note count and range");
+    check (! entries[3].isInstrument() && entries[3].members == std::vector<size_t> { 6 }, "a single note is not an instrument");
+    check (entries[4].isInstrument() && entries[4].instrument == "Strings Sus" && entries[4].members.size() == 2,
+           "articulations are separate instruments");
+    check (! entries[5].isInstrument() && entries[5].members == std::vector<size_t> { 9 }, "and one with a single note stays a file");
+    check (groupInstruments ({}).empty(), "nothing in, nothing out");
 }
 
 void testAbleton()
@@ -543,6 +589,7 @@ int main()
     testAudioFiles();
     testFingerprint();
     testTextHelpers();
+    testInstruments();
     testAbleton();
     testFlStudio();
     testLogicAndProTools();

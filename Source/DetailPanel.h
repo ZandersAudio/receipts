@@ -2,6 +2,7 @@
 
 #include "Parts.h"
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -21,6 +22,16 @@ struct DetailTarget
     std::function<void (receipts::Field, const juce::String&, bool wholePack)> commit;
     std::function<void()> remove;
     std::function<void()> showSamples;
+
+    // An instrument: several files edited together. Fields whose files disagree start empty and
+    // show MIXED; they change only when you type in them.
+    std::vector<receipts::Field> mixed;
+    bool mixedStatus = false;
+    juce::String itemScope { "THIS SAMPLE" };
+    juce::String itemScopeTip { "Edits change this sample only" };
+    juce::String showSamplesTip { "List this pack's samples" };
+
+    bool isMixed (receipts::Field field) const { return std::find (mixed.begin(), mixed.end(), field) != mixed.end(); }
 };
 
 class DetailPanel final : public juce::Component
@@ -44,7 +55,7 @@ public:
             auto key = std::make_unique<juce::TextButton> (statusLegend (status));
             Zanders::LookAndFeel::setCompactKey (*key);
             key->setTooltip (statusTooltip (status));
-            key->setToggleState (status == target.values.status, juce::dontSendNotification);
+            key->setToggleState (! target.mixedStatus && status == target.values.status, juce::dontSendNotification);
             key->onClick = [this, status] { setStatus (status); };
             addAndMakeVisible (*key);
             statusKeys.push_back ({ status, std::move (key) });
@@ -52,9 +63,9 @@ public:
 
         if (target.canApplyToPack)
         {
-            sampleScope.setButtonText ("THIS SAMPLE");
+            sampleScope.setButtonText (target.itemScope);
             packScope.setButtonText ("WHOLE PACK");
-            sampleScope.setTooltip ("Edits change this sample only");
+            sampleScope.setTooltip (target.itemScopeTip);
             packScope.setTooltip ("Edits change every sample in " + target.packName);
             for (auto* key : { &sampleScope, &packScope })
             {
@@ -93,7 +104,7 @@ public:
                 f.revealToUser();
         };
         extraKey.setButtonText (target.remove ? "REMOVE" : "SAMPLES");
-        extraKey.setTooltip (target.remove ? "Take this dropped file off the sheet" : "List this pack's samples");
+        extraKey.setTooltip (target.remove ? "Take this dropped file off the sheet" : target.showSamplesTip);
         extraKey.onClick = [this]
         {
             commitAll();
@@ -362,6 +373,8 @@ private:
     {
         FieldEditor f { field, label, value, std::make_unique<juce::TextEditor> (label), {} };
         f.editor->setText (value, false);
+        if (target.isMixed (field))
+            f.editor->setTextToShowWhenEmpty ("MIXED", Zanders::theme().cut.idle);
         f.editor->setMultiLine (field == receipts::Field::notes, true);
         f.editor->setReturnKeyStartsNewLine (field == receipts::Field::notes);
         f.editor->setTitle (label);

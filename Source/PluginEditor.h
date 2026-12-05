@@ -7,6 +7,8 @@
 #include "PluginProcessor.h"
 #include "Zanders/ZandersThemeSwitch.h"
 
+#include <set>
+
 class ReceiptsAudioProcessorEditor final : public juce::AudioProcessorEditor,
                                            public juce::FileDragAndDropTarget,
                                            private juce::ChangeListener,
@@ -27,6 +29,19 @@ public:
         library
     };
 
+    // One line of the sheet or of a pack's sample list: a single file, an instrument (several
+    // files, one per note) or, while the instrument is open, one of its files.
+    struct Line
+    {
+        std::vector<size_t> items; // indices into the sheet's rows or the pack's samples
+        bool instrument = false;
+        bool member = false;
+        std::string key;
+        juce::String name;
+        juce::String range;
+        int notes = 0;
+    };
+
     explicit ReceiptsAudioProcessorEditor (ReceiptsAudioProcessor&);
     ~ReceiptsAudioProcessorEditor() override;
 
@@ -42,6 +57,10 @@ public:
 
     void openRow (int index);
     void openPack (int index);
+    void toggleInstrument (const std::string& key);
+    bool isInstrumentOpen (const std::string& key) const { return openInstruments.count (key) > 0; }
+    const std::vector<Line>& getSheetLines() const { return sheetLines; }
+    const std::vector<Line>& getSampleLines() const { return sampleLines; }
     void showPackSamples (int64_t packId);
     void showPackList();
     void addLibraryFolder (const juce::File& folder);
@@ -75,6 +94,9 @@ private:
     void chooseExport (bool pdf);
     void chooseLibraryFolder();
     void openDetail (Receipts::DetailTarget target);
+    void openSheetInstrument (const Line& line);
+    void openPackInstrument (const Line& line);
+    std::vector<Line> linesFor (const std::vector<receipts::fs::path>& files) const;
     void closeDetail();
     void layoutPage();
 
@@ -116,6 +138,9 @@ private:
     std::vector<receipts::SampleRecord> packSamples;
     std::vector<std::string> roots;
     int64_t openPackId = 0;
+    std::vector<Line> sheetLines;
+    std::vector<Line> sampleLines;
+    std::set<std::string> openInstruments;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ReceiptsAudioProcessorEditor)
 };

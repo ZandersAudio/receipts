@@ -138,6 +138,13 @@ public:
         bool mono = false;
     };
 
+    enum class Disclosure
+    {
+        none,
+        closed,
+        open
+    };
+
     struct Row
     {
         juce::Colour lamp;
@@ -145,10 +152,14 @@ public:
         juce::StringArray cells;
         juce::String tooltip;
         bool bold = false;
+        Disclosure disclosure = Disclosure::none; // an instrument line that opens to list its files
+        bool indented = false;                    // one of an open instrument's files
+        juce::String badge;                       // right-aligned in the first column, e.g. "C1–C8"
     };
 
     std::function<void (int)> onClick;
     std::function<void (int)> onDoubleClick;
+    std::function<void (int)> onToggle; // the disclosure triangle, or the left / right keys, of an instrument line
 
     ListWindow()
     {
@@ -273,7 +284,21 @@ public:
             for (size_t c = 0; c < columns.size() && (int) c < r.cells.size(); ++c)
             {
                 const auto& font = columns[c].mono ? monoFont : (r.bold && c == 0 ? boldFont : rowFont);
-                const auto cell = columnBoxes[c].withY (box.getY()).withHeight (rh);
+                auto cell = columnBoxes[c].withY (box.getY()).withHeight (rh);
+                if (c == 0)
+                {
+                    if (r.disclosure != Disclosure::none)
+                        drawDisclosure (g, { cell.getX() + 4.0f * s, cell.getCentreY() }, r.disclosure == Disclosure::open, colour);
+                    if (r.disclosure != Disclosure::none || r.indented)
+                        cell.removeFromLeft (disclosureWidth());
+                    if (r.badge.isNotEmpty())
+                    {
+                        g.setFont (monoFont);
+                        g.setColour (t.cut.idle.withAlpha (hot ? 0.9f : 0.7f));
+                        const float badgeW = juce::jmin (cell.getWidth() * 0.5f, Zanders::Fonts::width (monoFont, r.badge) + 8.0f * s);
+                        g.drawText (r.badge, cell.removeFromRight (badgeW).withTrimmedRight (6.0f * s), juce::Justification::centredRight, false);
+                    }
+                }
                 g.setFont (font);
                 g.setColour (colour);
                 g.drawText (Zanders::Fonts::fitted (font, r.cells[(int) c], cell.getWidth() - 6.0f * s), cell,
@@ -319,15 +344,37 @@ public:
     void mouseUp (const juce::MouseEvent& e) override
     {
         const int i = rowAt (e.position);
-        if (i >= 0 && i == selected && e.mouseWasClicked() && e.getNumberOfClicks() == 1 && onClick)
+        if (i < 0 || i != selected || ! e.mouseWasClicked() || e.getNumberOfClicks() != 1)
+            return;
+        if (isOnDisclosure (i, e.position))
+        {
+            if (onToggle)
+                onToggle (i);
+        }
+        else if (onClick)
+        {
             onClick (i);
+        }
     }
 
     void mouseDoubleClick (const juce::MouseEvent& e) override
     {
         const int i = rowAt (e.position);
-        if (i >= 0 && onDoubleClick)
+        if (i < 0 || isOnDisclosure (i, e.position))
+            return;
+        if (rows[(size_t) i].disclosure != Disclosure::none && onToggle)
+            onToggle (i);
+        else if (onDoubleClick)
             onDoubleClick (i);
+    }
+
+    // The disclosure triangle's hit area: the lamp and the triangle at the start of the line.
+    bool isOnDisclosure (int i, juce::Point<float> p) const
+    {
+        if (i < 0 || i >= (int) rows.size() || rows[(size_t) i].disclosure == Disclosure::none || columns.empty())
+            return false;
+        const auto boxes = layoutColumns (headerArea().getX(), headerArea().getWidth());
+        return p.x < boxes.front().getX() + disclosureWidth();
     }
 
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& wheel) override
@@ -364,6 +411,13 @@ public:
             onClick (selected);
             return true;
         }
+        if ((key == juce::KeyPress::rightKey || key == juce::KeyPress::leftKey) && selected >= 0 && onToggle)
+        {
+            const auto d = rows[(size_t) selected].disclosure;
+            if ((d == Disclosure::closed && key == juce::KeyPress::rightKey) || (d == Disclosure::open && key == juce::KeyPress::leftKey))
+                onToggle (selected);
+            return d != Disclosure::none;
+        }
         return false;
     }
 
@@ -375,6 +429,19 @@ public:
 
 private:
     float rowHeight() const { return 20.0f * scale; }
+    float disclosureWidth() const { return 13.0f * scale; }
+
+    void drawDisclosure (juce::Graphics& g, juce::Point<float> at, bool open, juce::Colour colour) const
+    {
+        const float s = scale;
+        juce::Path p;
+        if (open)
+            p.addTriangle (at.x - 3.5f * s, at.y - 2.0f * s, at.x + 3.5f * s, at.y - 2.0f * s, at.x, at.y + 2.5f * s);
+        else
+            p.addTriangle (at.x - 2.0f * s, at.y - 3.5f * s, at.x - 2.0f * s, at.y + 3.5f * s, at.x + 2.5f * s, at.y);
+        g.setColour (colour);
+        g.fillPath (p);
+    }
 
     juce::Rectangle<float> headerArea() const
     {
