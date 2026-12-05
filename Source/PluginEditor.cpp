@@ -764,7 +764,7 @@ std::vector<ReceiptsAudioProcessorEditor::Line> ReceiptsAudioProcessorEditor::li
     return lines;
 }
 
-void ReceiptsAudioProcessorEditor::toggleInstrument (const std::string& key)
+void ReceiptsAudioProcessorEditor::toggleInstrument (std::string key)
 {
     if (! openInstruments.erase (key))
         openInstruments.insert (key);

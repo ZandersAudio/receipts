@@ -251,6 +251,17 @@ void testInstruments()
            "articulations are separate instruments");
     check (! entries[5].isInstrument() && entries[5].members == std::vector<size_t> { 9 }, "and one with a single note stays a file");
     check (groupInstruments ({}).empty(), "nothing in, nothing out");
+
+    std::vector<fs::path> big;
+    const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    for (int i = 0; i < 20000; ++i)
+        big.push_back ("Lib/Huge/Huge " + std::string (names[i % 12]) + std::to_string ((i / 12) % 8) + " rr" + std::to_string (i) + ".wav");
+    const auto started = std::chrono::steady_clock::now();
+    const auto huge = groupInstruments (big);
+    const auto seconds = std::chrono::duration<double> (std::chrono::steady_clock::now() - started).count();
+    std::printf ("    (20000 zones grouped in %.3f s)\n", seconds);
+    check (huge.size() == 1 && huge[0].members.size() == 20000 && huge[0].noteCount == 96 && huge[0].range() == "C0\xe2\x80\x93" "B7",
+           "a 20000-file instrument is one line with its 96 notes");
 }
 
 void testAbleton()

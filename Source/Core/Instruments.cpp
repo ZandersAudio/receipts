@@ -285,13 +285,14 @@ std::vector<ListEntry> groupInstruments (const std::vector<fs::path>& files)
             buckets[zones.back()->key].push_back (i);
     }
 
-    const auto qualifies = [&] (const std::vector<size_t>& members)
+    // Whether each bucket is an instrument (two or more notes), worked out once per bucket so a
+    // large instrument costs one pass over its files, not one per file.
+    std::unordered_map<std::string, bool> qualifies;
+    for (const auto& [key, members] : buckets)
     {
-        std::set<int> notes;
-        for (auto i : members)
-            notes.insert (zones[i]->note.midi);
-        return notes.size() >= 2;
-    };
+        const int firstNote = zones[members.front()]->note.midi;
+        qualifies[key] = std::any_of (members.begin(), members.end(), [&] (size_t i) { return zones[i]->note.midi != firstNote; });
+    }
 
     std::vector<ListEntry> entries;
     std::set<std::string> emitted;
@@ -300,25 +301,33 @@ std::vector<ListEntry> groupInstruments (const std::vector<fs::path>& files)
         const auto& zone = zones[i];
         if (zone)
         {
-            const auto& members = buckets[zone->key];
-            if (qualifies (members))
+            if (qualifies[zone->key])
             {
                 if (! emitted.insert (zone->key).second)
                     continue;
+                const auto& members = buckets[zone->key];
                 ListEntry entry;
                 entry.instrument = zone->instrument;
                 entry.key = zone->key;
-                entry.members = members;
-                std::stable_sort (entry.members.begin(), entry.members.end(), [&] (size_t a, size_t b)
+                std::vector<std::pair<std::string, size_t>> byName;
+                byName.reserve (members.size());
+                for (auto m : members)
+                    byName.emplace_back (toLower (fileNameUtf8 (files[m])), m);
+                std::stable_sort (byName.begin(), byName.end(), [&] (const auto& a, const auto& b)
                 {
-                    if (zones[a]->note.midi != zones[b]->note.midi)
-                        return zones[a]->note.midi < zones[b]->note.midi;
-                    return toLower (fileNameUtf8 (files[a])) < toLower (fileNameUtf8 (files[b]));
+                    if (zones[a.second]->note.midi != zones[b.second]->note.midi)
+                        return zones[a.second]->note.midi < zones[b.second]->note.midi;
+                    return a.first < b.first;
                 });
-                std::set<int> notes;
-                for (auto m : entry.members)
-                    notes.insert (zones[m]->note.midi);
-                entry.noteCount = (int) notes.size();
+                entry.members.reserve (byName.size());
+                int lastNote = 0;
+                for (const auto& [name, m] : byName)
+                {
+                    const int note = zones[m]->note.midi;
+                    entry.noteCount += entry.members.empty() || note != lastNote ? 1 : 0;
+                    lastNote = note;
+                    entry.members.push_back (m);
+                }
                 entry.lowNote = zones[entry.members.front()]->note.text;
                 entry.highNote = zones[entry.members.back()]->note.text;
                 entries.push_back (std::move (entry));

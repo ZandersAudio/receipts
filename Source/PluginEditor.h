@@ -57,7 +57,7 @@ public:
 
     void openRow (int index);
     void openPack (int index);
-    void toggleInstrument (const std::string& key);
+    void toggleInstrument (std::string key); // by value: refresh() replaces the lines a caller's key may live in
     bool isInstrumentOpen (const std::string& key) const { return openInstruments.count (key) > 0; }
     const std::vector<Line>& getSheetLines() const { return sheetLines; }
     const std::vector<Line>& getSampleLines() const { return sampleLines; }
