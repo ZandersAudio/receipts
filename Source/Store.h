@@ -97,6 +97,7 @@ public:
     juce::String getError() const { return error; }
 
     void setField (const receipts::SheetRow& row, receipts::Field field, const juce::String& value, bool wholePack);
+    void setField (const std::vector<receipts::SheetRow>& rows, receipts::Field field, const juce::String& value, bool wholePack);
     void removeAddedFile (const receipts::SheetRow& row);
     std::vector<receipts::ProjectSummary> recentProjects();
 

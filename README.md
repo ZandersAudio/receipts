@@ -112,11 +112,33 @@ that matched nothing are kept with the project.
 | **Status strip** | How many samples are FREE (royalty-free, green), CLEARED (blue), TO CLEAR (needs clearance, amber), UNKNOWN (red), and how many matched nothing in the library (NO MATCH, red). |
 | **SHEET / LIBRARY** | Switch between this project's sheet and your sample library. |
 | **EXPORT CSV / EXPORT PDF** | Save the sheet. The PDF is A4 landscape, with the disclaimer and page numbers on every page and the licence files linked. |
-| **Sheet** | One row per sample: lamp (status colour), file, pack, vendor, licence, status and match (EXACT, SOUND, NO MATCH or MISSING). Click a row to see and edit its details. |
+| **Sheet** | One row per sample: lamp (status colour), file, pack, vendor, licence, status and match (EXACT, SOUND, NO MATCH or MISSING). Click a row to see and edit its details. A sampled instrument is one row (see below). |
 | **FOLDERS** | Your library folders, with **ADD**, **REMOVE** and **SCAN** (**STOP** while scanning). A red lamp means the folder can't be found. |
-| **PACKS** | Every pack with its vendor, sample count and status. Click a pack to edit it; double-click it (or press **SAMPLES** in its details) to list its samples. **PACKS** goes back. |
+| **PACKS** | Every pack with its vendor, sample count and status. Click a pack to edit it; double-click it (or press **SAMPLES** in its details) to list its samples, with instruments grouped as on the sheet. **PACKS** goes back. |
 | **Details** | A sample's or pack's fields, its status keys, THIS SAMPLE / WHOLE PACK, REVEAL (show the file), REMOVE (for files you added by hand) and DONE. Escape or a click outside also closes it. |
 | **Readout** | The DAW and method, the sample count and summary, when it was scanned, or the library totals. Hover it for details and warnings. |
+
+## Instruments
+
+A sampled instrument is stored as one file per note, often per velocity layer and round
+robin too, so listing every file buries the sheet. Files in the same folder whose names
+differ only by a note (`C1`, `F#3`, `Bb-1`, `G♯2`, also glued on as in `PianoC3v2`) are
+grouped as one instrument, shown as a bold row with its name and range (`Grand Piano
+C1–C8`). Velocity, round-robin and dynamics tokens (`v2`, `vel127`, `rr1`, `pp`, `mf`)
+and folders named after them belong to the same instrument; numbers after the note are
+ignored; different articulations (`Strings C3 Sus`, `Strings C3 Stacc`) stay separate.
+A group needs at least two different notes, so one-shots such as `Kick 01` are never
+grouped.
+
+- The triangle (or the → and ← keys) lists the instrument's files under it, lowest note
+  first.
+- Clicking the row opens the instrument's details: an edit there changes every file
+  (**THIS INSTRUMENT**), or the whole pack. Fields the files disagree on show **MIXED** and
+  are left alone unless you type in them.
+- The lamp is the most urgent status among its files; a column the files disagree on
+  says MIXED.
+
+The CSV and PDF exports still list every file.
 
 ## Building
 
@@ -233,6 +255,7 @@ Source/
     Sha256.h                 the content hash
     AudioFile.{h,cpp}        WAV / AIFF decoding and metadata, the decoder interface, WAV writing for tests
     Fingerprint.{h,cpp}      the acoustic fingerprint and how two are compared
+    Instruments.{h,cpp}      note names, and grouping one-file-per-note instruments into one line
     Database.{h,cpp}         a small SQLite wrapper
     ProjectScan.{h,cpp}      reading Ableton, FL Studio, Logic and Pro Tools projects, folders and dropped files
     Library.{h,cpp}          the library index, packs, licences, matching, project sheets and edits

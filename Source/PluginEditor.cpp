@@ -1,6 +1,9 @@
 #include "PluginEditor.h"
 
 #include "Core/Export.h"
+#include "Core/Instruments.h"
+
+#include <map>
 
 using receipts::Field;
 using receipts::Status;
@@ -47,6 +50,96 @@ juce::String matchDescription (const receipts::SheetRow& row)
 juce::String dash (const std::string& s)
 {
     return s.empty() ? juce::String (juce::CharPointer_UTF8 ("\xe2\x80\x94")) : utf8 (s);
+}
+
+const juce::String mixedLegend ("MIXED");
+
+// The value every item shares, or MIXED.
+template <typename Get>
+juce::String sameOrMixed (const std::vector<size_t>& items, Get get)
+{
+    if (items.empty())
+        return {};
+    const juce::String first = get (items.front());
+    for (size_t k = 1; k < items.size(); ++k)
+        if (get (items[k]) != first)
+            return mixedLegend;
+    return first;
+}
+
+int severity (Status status)
+{
+    switch (status)
+    {
+        case Status::royaltyFree:    return 0;
+        case Status::cleared:        return 1;
+        case Status::needsClearance: return 2;
+        case Status::unknown:        return 3;
+    }
+    return 3;
+}
+
+// The lamp of an instrument is its most urgent file's: one unknown file makes the whole line red.
+template <typename Get>
+Status worstStatus (const std::vector<size_t>& items, Get get)
+{
+    Status worst = Status::royaltyFree;
+    for (auto i : items)
+        if (severity (get (i)) > severity (worst))
+            worst = get (i);
+    return worst;
+}
+
+struct SharedInfo
+{
+    receipts::LicenceInfo values;
+    std::vector<Field> mixed;
+    bool mixedStatus = false;
+};
+
+SharedInfo sharedInfo (const std::vector<receipts::LicenceInfo>& infos)
+{
+    SharedInfo out;
+    if (infos.empty())
+        return out;
+    out.values = infos.front();
+    const auto compare = [&] (Field field, std::string receipts::LicenceInfo::* member)
+    {
+        for (const auto& info : infos)
+        {
+            if (info.*member != out.values.*member)
+            {
+                out.mixed.push_back (field);
+                out.values.*member = {};
+                return;
+            }
+        }
+    };
+    compare (Field::vendor, &receipts::LicenceInfo::vendor);
+    compare (Field::licenceType, &receipts::LicenceInfo::licenceType);
+    compare (Field::licenceFile, &receipts::LicenceInfo::licenceFile);
+    compare (Field::source, &receipts::LicenceInfo::source);
+    compare (Field::notes, &receipts::LicenceInfo::notes);
+    for (const auto& info : infos)
+        out.mixedStatus = out.mixedStatus || info.status != out.values.status;
+    return out;
+}
+
+juce::String instrumentSummary (const ReceiptsAudioProcessorEditor::Line& line)
+{
+    const int files = (int) line.items.size();
+    return juce::String (files) + (files == 1 ? " file, " : " files, ") + juce::String (line.notes) + " notes, " + line.range;
+}
+
+juce::String instrumentTooltip (const ReceiptsAudioProcessorEditor::Line& line)
+{
+    return line.name + ": " + instrumentSummary (line)
+         + "\nClick the triangle to list the files; click the line to edit them all at once.";
+}
+
+juce::String folderOf (const std::string& path)
+{
+    return path.empty() ? juce::String() : Receipts::toFile (path).getParentDirectory().getFullPathName();
 }
 
 juce::String scannedLabel (int64_t seconds)
@@ -118,6 +211,11 @@ ReceiptsAudioProcessorEditor::ReceiptsAudioProcessorEditor (ReceiptsAudioProcess
     sheetList.setColumns ({ { "FILE", 0.0f }, { "PACK", 112.0f }, { "VENDOR", 86.0f }, { "LICENCE", 86.0f },
                             { "STATUS", 66.0f }, { "MATCH", 62.0f } });
     sheetList.onClick = [this] (int i) { openRow (i); };
+    sheetList.onToggle = [this] (int i)
+    {
+        if (i >= 0 && i < (int) sheetLines.size() && sheetLines[(size_t) i].instrument)
+            toggleInstrument (sheetLines[(size_t) i].key);
+    };
     rootsList.setColumns ({ { "FOLDER", 0.0f } });
     rootsList.setEmptyText ("ADD A FOLDER");
     packsList.onClick = [this] (int i) { openPack (i); };
@@ -125,6 +223,11 @@ ReceiptsAudioProcessorEditor::ReceiptsAudioProcessorEditor (ReceiptsAudioProcess
     {
         if (openPackId == 0 && i >= 0 && i < (int) packs.size())
             showPackSamples (packs[(size_t) i].id);
+    };
+    packsList.onToggle = [this] (int i)
+    {
+        if (openPackId != 0 && i >= 0 && i < (int) sampleLines.size() && sampleLines[(size_t) i].instrument)
+            toggleInstrument (sampleLines[(size_t) i].key);
     };
 
     for (auto* c : std::initializer_list<juce::Component*> { &themeSwitch, &projectWindow, &rescanKey, &strip, &sheetKey,
@@ -273,15 +376,42 @@ void ReceiptsAudioProcessorEditor::refreshSheet()
 {
     const auto& t = Zanders::theme();
     const auto& sheet = session.getSheet();
-    std::vector<ListWindow::Row> rows;
+    std::vector<receipts::fs::path> files;
+    files.reserve (sheet.rows.size());
     for (const auto& row : sheet.rows)
+        files.push_back (row.path.empty() ? receipts::pathFromStoredString (row.ref) : receipts::pathFromUtf8 (row.path));
+    sheetLines = linesFor (files);
+
+    std::vector<ListWindow::Row> rows;
+    for (const auto& line : sheetLines)
     {
         ListWindow::Row r;
-        r.lamp = Receipts::statusColour (row.info.status, t);
         r.lampLit = true;
-        r.cells = { utf8 (row.file), dash (row.pack), dash (row.info.vendor), dash (row.info.licenceType),
-                    Receipts::statusLegend (row.info.status), matchLegend (row) };
-        r.tooltip = utf8 (row.path.empty() ? row.ref : row.path) + "\n" + matchDescription (row);
+        if (line.instrument)
+        {
+            const auto& all = sheet.rows;
+            const auto worst = worstStatus (line.items, [&] (size_t i) { return all[i].info.status; });
+            r.lamp = Receipts::statusColour (worst, t);
+            r.bold = true;
+            r.disclosure = isInstrumentOpen (line.key) ? ListWindow::Disclosure::open : ListWindow::Disclosure::closed;
+            r.badge = line.range;
+            r.cells = { line.name,
+                        sameOrMixed (line.items, [&] (size_t i) { return dash (all[i].pack); }),
+                        sameOrMixed (line.items, [&] (size_t i) { return dash (all[i].info.vendor); }),
+                        sameOrMixed (line.items, [&] (size_t i) { return dash (all[i].info.licenceType); }),
+                        sameOrMixed (line.items, [&] (size_t i) { return Receipts::statusLegend (all[i].info.status); }),
+                        sameOrMixed (line.items, [&] (size_t i) { return matchLegend (all[i]); }) };
+            r.tooltip = instrumentTooltip (line);
+        }
+        else
+        {
+            const auto& row = sheet.rows[line.items.front()];
+            r.lamp = Receipts::statusColour (row.info.status, t);
+            r.indented = line.member;
+            r.cells = { utf8 (row.file), dash (row.pack), dash (row.info.vendor), dash (row.info.licenceType),
+                        Receipts::statusLegend (row.info.status), matchLegend (row) };
+            r.tooltip = utf8 (row.path.empty() ? row.ref : row.path) + "\n" + matchDescription (row);
+        }
         rows.push_back (std::move (r));
     }
     sheetList.setRows (std::move (rows));
@@ -326,13 +456,36 @@ void ReceiptsAudioProcessorEditor::refreshLibrary()
         {
             packSamples = library->samplesInPack (openPackId);
             packsList.setColumns ({ { "FILE", 0.0f }, { "VENDOR", 90.0f }, { "LICENCE", 84.0f }, { "STATUS", 66.0f } });
+            std::vector<receipts::fs::path> files;
+            files.reserve (packSamples.size());
             for (const auto& sample : packSamples)
+                files.push_back (receipts::pathFromUtf8 (sample.path));
+            sampleLines = linesFor (files);
+            for (const auto& line : sampleLines)
             {
                 ListWindow::Row r;
-                r.lamp = Receipts::statusColour (sample.info.status, t);
-                r.cells = { Receipts::toFile (sample.path).getFileName(), dash (sample.info.vendor), dash (sample.info.licenceType),
-                            Receipts::statusLegend (sample.info.status) };
-                r.tooltip = utf8 (sample.path);
+                if (line.instrument)
+                {
+                    const auto& all = packSamples;
+                    r.lamp = Receipts::statusColour (worstStatus (line.items, [&] (size_t i) { return all[i].info.status; }), t);
+                    r.bold = true;
+                    r.disclosure = isInstrumentOpen (line.key) ? ListWindow::Disclosure::open : ListWindow::Disclosure::closed;
+                    r.badge = line.range;
+                    r.cells = { line.name,
+                                sameOrMixed (line.items, [&] (size_t i) { return dash (all[i].info.vendor); }),
+                                sameOrMixed (line.items, [&] (size_t i) { return dash (all[i].info.licenceType); }),
+                                sameOrMixed (line.items, [&] (size_t i) { return Receipts::statusLegend (all[i].info.status); }) };
+                    r.tooltip = instrumentTooltip (line);
+                }
+                else
+                {
+                    const auto& sample = packSamples[line.items.front()];
+                    r.lamp = Receipts::statusColour (sample.info.status, t);
+                    r.indented = line.member;
+                    r.cells = { Receipts::toFile (sample.path).getFileName(), dash (sample.info.vendor), dash (sample.info.licenceType),
+                                Receipts::statusLegend (sample.info.status) };
+                    r.tooltip = utf8 (sample.path);
+                }
                 rows.push_back (std::move (r));
             }
             packsList.setEmptyText ("NO SAMPLES");
@@ -342,6 +495,7 @@ void ReceiptsAudioProcessorEditor::refreshLibrary()
         }
         else
         {
+            sampleLines.clear();
             packsList.setColumns ({ { "PACK", 0.0f }, { "VENDOR", 96.0f }, { "SAMPLES", 52.0f, true }, { "STATUS", 66.0f } });
             for (const auto& pk : packs)
             {
@@ -476,10 +630,18 @@ void ReceiptsAudioProcessorEditor::closeDetail()
 
 void ReceiptsAudioProcessorEditor::openRow (int index)
 {
-    const auto& rows = session.getSheet().rows;
-    if (index < 0 || index >= (int) rows.size())
+    if (index < 0 || index >= (int) sheetLines.size())
         return;
-    const auto row = rows[(size_t) index];
+    const auto line = sheetLines[(size_t) index];
+    if (line.instrument)
+    {
+        openSheetInstrument (line);
+        return;
+    }
+    const auto& rows = session.getSheet().rows;
+    if (line.items.front() >= rows.size())
+        return;
+    const auto row = rows[line.items.front()];
 
     Receipts::DetailTarget target;
     target.title = utf8 (row.file);
@@ -504,9 +666,17 @@ void ReceiptsAudioProcessorEditor::openPack (int index)
 
     if (openPackId != 0)
     {
-        if (index < 0 || index >= (int) packSamples.size())
+        if (index < 0 || index >= (int) sampleLines.size())
             return;
-        const auto sample = packSamples[(size_t) index];
+        const auto line = sampleLines[(size_t) index];
+        if (line.instrument)
+        {
+            openPackInstrument (line);
+            return;
+        }
+        if (line.items.front() >= packSamples.size())
+            return;
+        const auto sample = packSamples[line.items.front()];
         Receipts::DetailTarget target;
         target.title = Receipts::toFile (sample.path).getFileName();
         target.info = { { "PACK", utf8 (sample.packName) }, { "FILE", utf8 (sample.path) } };
@@ -556,6 +726,180 @@ void ReceiptsAudioProcessorEditor::openPack (int index)
         }
     };
     target.showSamples = [this, id = pk.id] { showPackSamples (id); };
+    openDetail (std::move (target));
+}
+
+std::vector<ReceiptsAudioProcessorEditor::Line> ReceiptsAudioProcessorEditor::linesFor (const std::vector<receipts::fs::path>& files) const
+{
+    std::vector<Line> lines;
+    for (const auto& entry : receipts::groupInstruments (files))
+    {
+        if (! entry.isInstrument())
+        {
+            Line single;
+            single.items = entry.members;
+            lines.push_back (std::move (single));
+            continue;
+        }
+        Line instrument;
+        instrument.items = entry.members;
+        instrument.instrument = true;
+        instrument.key = entry.key;
+        instrument.name = utf8 (entry.instrument);
+        instrument.range = utf8 (entry.range());
+        instrument.notes = entry.noteCount;
+        lines.push_back (instrument);
+        if (isInstrumentOpen (entry.key))
+        {
+            for (auto member : entry.members)
+            {
+                Line file;
+                file.items = { member };
+                file.member = true;
+                file.key = entry.key;
+                lines.push_back (std::move (file));
+            }
+        }
+    }
+    return lines;
+}
+
+void ReceiptsAudioProcessorEditor::toggleInstrument (std::string key)
+{
+    if (! openInstruments.erase (key))
+        openInstruments.insert (key);
+    refresh();
+
+    const bool samples = page == Page::library && openPackId != 0;
+    auto& list = samples ? packsList : sheetList;
+    const auto& lines = samples ? sampleLines : sheetLines;
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        if (lines[i].instrument && lines[i].key == key)
+        {
+            list.setSelected ((int) i);
+            break;
+        }
+    }
+}
+
+void ReceiptsAudioProcessorEditor::openSheetInstrument (const Line& line)
+{
+    const auto& all = session.getSheet().rows;
+    std::vector<receipts::SheetRow> rows;
+    std::vector<receipts::LicenceInfo> infos;
+    std::map<juce::String, int> matches;
+    for (auto i : line.items)
+    {
+        if (i >= all.size())
+            continue;
+        rows.push_back (all[i]);
+        infos.push_back (all[i].info);
+        ++matches[matchLegend (all[i])];
+    }
+    if (rows.empty())
+        return;
+
+    juce::String matchText;
+    for (const auto& [legend, count] : matches)
+        matchText << (matchText.isEmpty() ? "" : ", ") << count << " " << legend;
+
+    const auto shared = sharedInfo (infos);
+    bool samePack = rows.front().packId > 0;
+    for (const auto& row : rows)
+        samePack = samePack && row.sampleId > 0 && row.packId == rows.front().packId;
+
+    std::vector<size_t> indices (rows.size());
+    for (size_t i = 0; i < rows.size(); ++i)
+        indices[i] = i;
+
+    Receipts::DetailTarget target;
+    target.title = line.name;
+    target.info = { { "SAMPLES", instrumentSummary (line) },
+                    { "PACK", sameOrMixed (indices, [&] (size_t i) { return dash (rows[i].pack); }) },
+                    { "MATCH", matchText },
+                    { "FOLDER", folderOf (rows.front().path) } };
+    target.values = shared.values;
+    target.mixed = shared.mixed;
+    target.mixedStatus = shared.mixedStatus;
+    target.canApplyToPack = samePack;
+    target.packName = utf8 (rows.front().pack);
+    target.itemScope = "THIS INSTRUMENT";
+    target.itemScopeTip = "Edits change every file of " + line.name;
+    target.filePath = folderOf (rows.front().path);
+    target.commit = [this, rows] (Field field, const juce::String& value, bool wholePack) { session.setField (rows, field, value, wholePack); };
+    target.showSamples = [this, key = line.key]
+    {
+        if (! isInstrumentOpen (key))
+            toggleInstrument (key);
+    };
+    target.showSamplesTip = "List this instrument's files";
+    openDetail (std::move (target));
+}
+
+void ReceiptsAudioProcessorEditor::openPackInstrument (const Line& line)
+{
+    std::vector<receipts::SampleRecord> samples;
+    std::vector<receipts::LicenceInfo> infos;
+    for (auto i : line.items)
+    {
+        if (i >= packSamples.size())
+            continue;
+        samples.push_back (packSamples[i]);
+        infos.push_back (packSamples[i].info);
+    }
+    if (samples.empty())
+        return;
+
+    const auto shared = sharedInfo (infos);
+    Receipts::DetailTarget target;
+    target.title = line.name;
+    target.info = { { "SAMPLES", instrumentSummary (line) },
+                    { "PACK", utf8 (samples.front().packName) },
+                    { "FOLDER", folderOf (samples.front().path) } };
+    target.values = shared.values;
+    target.mixed = shared.mixed;
+    target.mixedStatus = shared.mixedStatus;
+    target.canApplyToPack = true;
+    target.packName = utf8 (samples.front().packName);
+    target.itemScope = "THIS INSTRUMENT";
+    target.itemScopeTip = "Edits change every file of " + line.name;
+    target.filePath = folderOf (samples.front().path);
+    std::vector<int64_t> ids;
+    for (const auto& sample : samples)
+        ids.push_back (sample.id);
+    target.commit = [this, ids, pack = samples.front().packId] (Field field, const juce::String& value, bool wholePack)
+    {
+        auto* lib = store.library();
+        if (lib == nullptr)
+            return;
+        try
+        {
+            if (wholePack)
+            {
+                lib->setPackField (pack, field, value.toStdString());
+            }
+            else
+            {
+                receipts::Database::Transaction t (lib->database());
+                for (auto id : ids)
+                    lib->setSampleField (id, field, value.toStdString());
+                t.commit();
+            }
+        }
+        catch (const std::exception& e)
+        {
+            notice = "DATABASE: " + juce::String::fromUTF8 (e.what());
+            noticeUntil = juce::Time::getMillisecondCounter() + 6000;
+        }
+        store.libraryChanged();
+    };
+    target.showSamples = [this, key = line.key]
+    {
+        if (! isInstrumentOpen (key))
+            toggleInstrument (key);
+    };
+    target.showSamplesTip = "List this instrument's files";
     openDetail (std::move (target));
 }
 

@@ -477,7 +477,7 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
         <i class="s tl"></i><i class="s tr"></i><i class="s bl"></i><i class="s br"></i>
         <div class="unit-head"><span class="unit-num">05</span><h2 id="h-sheet">The sheet</h2></div>
         <div class="groove"></div>
-        <p>The <span class="key">Sheet</span> page lists every sample the project uses, one per row.</p>
+        <p>The <span class="key">Sheet</span> page lists every sample the project uses, one per row. A sampled instrument, such as a piano recorded note by note, takes one row instead of one per note: see <a href="#instruments">Instruments</a> below.</p>
         <div class="table-wrap">
           <table class="spec">
             <thead><tr><th scope="col">Part</th><th scope="col">What it shows</th></tr></thead>
@@ -493,6 +493,14 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
           </table>
         </div>
         <p>Hover a row to see the file's full path and how it matched. Click it to edit its details.</p>
+        <h3 id="instruments">Instruments</h3>
+        <p>Files in the same folder whose names differ only by a note, such as <em>Grand Piano C1.wav</em>, <em>Grand Piano C#1.wav</em> &hellip; <em>Grand Piano C8.wav</em>, are one instrument. Receipts shows them as a single bold row with the instrument's name and its range (<span class="lg">C1&ndash;C8</span>). Velocity layers, round robins and dynamics (<em>v2</em>, <em>vel127</em>, <em>rr1</em>, <em>pp</em>, <em>mf</em>), and folders named after them, count as the same instrument. Different articulations, such as <em>Strings C3 Sus</em> and <em>Strings C3 Stacc</em>, are separate instruments.</p>
+        <ul>
+          <li>Click the triangle (or press &rarr; and &larr;) to list the instrument's files under it, lowest note first, and to fold them away again.</li>
+          <li>Click the row to edit every file of the instrument at once. <span class="key">Samples</span> in its details lists the files.</li>
+          <li>The lamp shows the most urgent status among the files, so one unknown file makes the row red. When the files disagree on a column, it says <span class="lg">Mixed</span>.</li>
+        </ul>
+        <p>The library's sample list groups instruments the same way. Exports still list every file.</p>
       </section>
 
       <section class="unit" id="matching" aria-labelledby="h-matching">
@@ -524,6 +532,7 @@ footer { margin-top: 36px; display: flex; flex-wrap: wrap; justify-content: spac
               <tr><td class="name">Notes</td><td>Anything else: an order number, who cleared it and when.</td></tr>
               <tr><td class="name">Status</td><td><span class="key">Free</span>, <span class="key">Cleared</span>, <span class="key">To clear</span> or <span class="key">Unknown</span>.</td></tr>
               <tr><td class="name">This sample / Whole pack</td><td>For a sample from your library: whether your edits change only this sample or every sample in its pack. Editing a pack itself always changes the whole pack, and samples that had their own value for that field take the pack's.</td></tr>
+              <tr><td class="name">This instrument</td><td>For an instrument: your edits change every one of its files. A field the files disagree on shows <span class="lg">Mixed</span> and is left alone unless you type in it.</td></tr>
               <tr><td class="name">Reveal</td><td>Shows the file in Finder or Explorer.</td></tr>
               <tr><td class="name">Remove</td><td>Takes a file you added by hand off the sheet.</td></tr>
               <tr><td class="name">Done</td><td>Closes the details. Escape or a click outside does too.</td></tr>

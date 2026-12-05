@@ -1,5 +1,7 @@
 #include "Store.h"
 
+#include <set>
+
 namespace Receipts
 {
 juce::File toFile (const std::string& utf8)
@@ -364,18 +366,44 @@ void ProjectSession::reload()
 
 void ProjectSession::setField (const receipts::SheetRow& row, receipts::Field field, const juce::String& value, bool wholePack)
 {
+    setField (std::vector<receipts::SheetRow> { row }, field, value, wholePack);
+}
+
+void ProjectSession::setField (const std::vector<receipts::SheetRow>& rows, receipts::Field field, const juce::String& value,
+                               bool wholePack)
+{
     auto* library = store->library();
-    if (library == nullptr)
+    if (library == nullptr || rows.empty())
         return;
     try
     {
         const auto v = value.toStdString();
-        if (row.sampleId > 0 && wholePack && row.packId > 0)
-            library->setPackField (row.packId, field, v);
-        else if (row.sampleId > 0)
-            library->setSampleField (row.sampleId, field, v);
-        else
-            library->setProjectFileField (row.projectFileId, field, v);
+        std::set<int64_t> packsDone;
+        std::vector<const receipts::SheetRow*> rest;
+        for (const auto& row : rows)
+        {
+            if (row.sampleId > 0 && wholePack && row.packId > 0)
+            {
+                if (packsDone.insert (row.packId).second)
+                    library->setPackField (row.packId, field, v);
+            }
+            else
+            {
+                rest.push_back (&row);
+            }
+        }
+        if (! rest.empty())
+        {
+            receipts::Database::Transaction t (library->database());
+            for (const auto* row : rest)
+            {
+                if (row->sampleId > 0)
+                    library->setSampleField (row->sampleId, field, v);
+                else
+                    library->setProjectFileField (row->projectFileId, field, v);
+            }
+            t.commit();
+        }
     }
     catch (const std::exception& e)
     {

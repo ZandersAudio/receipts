@@ -56,6 +56,7 @@ set(RECEIPTS_CORE_SOURCES
     Source/Core/Database.cpp
     Source/Core/Export.cpp
     Source/Core/Fingerprint.cpp
+    Source/Core/Instruments.cpp
     Source/Core/Library.cpp
     Source/Core/ProjectScan.cpp)
 
